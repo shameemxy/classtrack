@@ -1,5 +1,10 @@
 const StudentProfile = require('../models/StudentProfile');
 
+const isStaff = (user) => user.role === 'admin' || user.role === 'teacher';
+
+// A plain 24-character hex string. Objects such as { $ne: x } and arrays fail this.
+const isObjectId = (value) => typeof value === 'string' && /^[a-f\d]{24}$/i.test(value);
+
 // IDs of the student profiles a student or parent is allowed to see.
 const ownStudentIds = async (user) => {
   let query;
@@ -15,4 +20,4 @@ const ownStudentIds = async (user) => {
   return profiles.map((profile) => String(profile._id));
 };
 
-module.exports = { ownStudentIds };
+module.exports = { ownStudentIds, isStaff, isObjectId };

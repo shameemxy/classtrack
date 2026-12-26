@@ -37,21 +37,27 @@ const StudentAttendanceView = () => {
   const { user } = useAuth();
   const [attendanceHistory, setAttendanceHistory] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [childNames, setChildNames] = useState({});
 
   useEffect(() => {
     const fetchStudentHistory = async () => {
       try {
         const res = await api.get('/attendance');
-        // The backend returns the full attendance documents, so we need to process them.
-        const processedHistory = res.data.map(doc => {
-          // Find the specific record for our student within the document
-          const myRecord = doc.records.find(rec => rec.studentId === user.studentProfileId); // Assumes studentProfileId is on user
-          return {
+        // Each day holds only this user's entries (or their children's), newest first.
+        const rows = res.data.flatMap((doc) =>
+          doc.records.map((record) => ({
+            studentId: record.studentId,
             date: new Date(doc.date).toLocaleDateString(),
-            status: myRecord ? myRecord.status : 'N/A',
-          };
-        }).sort((a, b) => new Date(b.date) - new Date(a.date)); // Sort by most recent
-        setAttendanceHistory(processedHistory);
+            status: record.status,
+          }))
+        );
+        // A parent with several children needs to know whose entry is whose.
+        const ids = [...new Set(rows.map((row) => row.studentId))];
+        if (ids.length > 1) {
+          const profiles = await Promise.all(ids.map((id) => api.get(`/students/${id}`)));
+          setChildNames(Object.fromEntries(profiles.map(({ data }) => [data._id, data.name])));
+        }
+        setAttendanceHistory(rows);
       } catch (error) {
         console.error("Could not fetch attendance history", error);
       } finally {
@@ -59,11 +65,10 @@ const StudentAttendanceView = () => {
       }
     };
     
-    // This assumes we have a way to get the student's profile ID.
-    // We'll need to modify the login logic slightly to get this.
-    // For now, let's just make the call.
     fetchStudentHistory();
   }, [user]);
+
+  const showName = Object.keys(childNames).length > 1;
 
   if (loading) return <div className="text-center p-4">Loading your attendance history...</div>;
   
@@ -75,6 +80,7 @@ const StudentAttendanceView = () => {
           <thead className="bg-gray-50">
             <tr>
               <th scope="col" className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Date</th>
+              {showName && <th scope="col" className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Student</th>}
               <th scope="col" className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Status</th>
             </tr>
           </thead>
@@ -82,6 +88,7 @@ const StudentAttendanceView = () => {
             {attendanceHistory.map((record, index) => (
               <tr key={index}>
                 <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">{record.date}</td>
+                {showName && <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{childNames[record.studentId]}</td>}
                 <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{record.status.charAt(0).toUpperCase() + record.status.slice(1)}</td>
               </tr>
             ))}

@@ -7,11 +7,36 @@ const TeacherProfile = require('../models/TeacherProfile');
 const StudentProfile = require('../models/StudentProfile');
 const ClassModel = require('../models/Class');
 const Announcement = require('../models/Announcement');
+const Exam = require('../models/Exam');
+const Grade = require('../models/Grade');
 
 dotenv.config();
 
+// Host and database name only. Everything up to the last "@" (the credentials) is dropped.
+const describeTarget = (uri = '') => {
+  const address = uri.slice(uri.lastIndexOf('@') + 1).replace(/^mongodb(\+srv)?:\/\//, '');
+  const [host, database] = address.split('?')[0].split('/');
+  return `host "${host || 'not set'}", database "${database || 'test'}"`;
+};
+
+// Both checks run before any database connection is opened.
+if (process.env.NODE_ENV === 'production') {
+  console.error('Refusing to seed: NODE_ENV is "production".');
+  process.exit(1);
+}
+
+const target = describeTarget(process.env.MONGO_URI);
+
+if (!process.argv.includes('--force')) {
+  console.error(`Seeding DELETES all users, student and teacher profiles, classes, announcements,
+exams and grades from ${target}.
+If you are sure, run: npm run seed --prefix server -- --force`);
+  process.exit(1);
+}
+
 (async function run() {
   try {
+    console.log(`Seeding ${target}`);
     await connectDB();
 
     // Clear
@@ -20,6 +45,8 @@ dotenv.config();
       StudentProfile.deleteMany({}),
       TeacherProfile.deleteMany({}),
       ClassModel.deleteMany({}),
+      Exam.deleteMany({}),
+      Grade.deleteMany({}),
       User.deleteMany({})
     ]);
 
@@ -42,6 +69,13 @@ dotenv.config();
       email: 'student@classtrack.dev',
       password: 'Student123!',
       role: 'student'
+    });
+
+    await User.create({
+      name: 'Parent One',
+      email: 'parent@classtrack.dev',
+      password: 'Parent123!',
+      role: 'parent'
     });
 
     const classA = await ClassModel.create({
@@ -69,8 +103,17 @@ dotenv.config();
       classId: classA._id,
       rollNumber: '8A-01',
       contact: { phone: '555-010', email: 'parent@classtrack.dev', address: '123 Street' },
-      guardians: [{ name: 'Parent One', relationship: 'Mother', phone: '555-100' }]
+      guardians: [{ name: 'Parent One', relationship: 'Mother', phone: '555-100', email: 'parent@classtrack.dev' }]
     });
+
+    const exam = await Exam.create({
+      type: 'Midterm',
+      date: new Date('2025-08-15'),
+      classId: classA._id,
+      subject: 'Science'
+    });
+
+    await Grade.create({ examId: exam._id, studentId: student._id, marks: 86, remarks: 'Good work' });
 
     await Announcement.create({
       title: 'Welcome Back!',

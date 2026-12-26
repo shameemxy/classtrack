@@ -15,7 +15,7 @@ router.post(
   signup
 );
 
-router.post('/login', body('email').isEmail(), body('password').notEmpty(), login);
+router.post('/login', body('email').isString().bail().isEmail(), body('password').isString().bail().notEmpty(), login);
 router.get('/me', authenticate, me);
 
 module.exports = router;

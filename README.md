@@ -57,10 +57,10 @@ You need Node.js and a MongoDB database, either local or on Atlas.
 3. Add sample data to an **empty** database:
 
    ```bash
-   npm run seed --prefix server
+   npm run seed --prefix server -- --force
    ```
 
-   **Warning:** this deletes every existing user, student, teacher, class and announcement first. Run it once on a new database, never on real data.
+   **Warning:** this first deletes every existing user, student and teacher profile, class, announcement, exam and grade. Run it once on a new database, never on real data. The script refuses to run without `--force`, or when `NODE_ENV` is `production`.
 
 4. Start each app in its own terminal:
 
@@ -69,7 +69,9 @@ You need Node.js and a MongoDB database, either local or on Atlas.
    npm run dev --prefix client
    ```
 
-The seed script creates one admin, one teacher and one student for local testing. Their logins are in `server/src/seed/seed.js`. New accounts, including parents, are created by an admin.
+The seed script creates one admin, one teacher, one student and one parent for local testing, plus a sample exam and grade. Their logins are in [HowToRun.md](HowToRun.md). New accounts are created by an admin. A parent sees the grades of students who list the parent's email under `guardians`.
+
+Run the server tests with `npm test --prefix server`. They use a temporary in-memory MongoDB, which is downloaded on the first run.
 
 ## Project layout
 

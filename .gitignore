@@ -42,3 +42,4 @@ lerna-debug.log*
 
 # Local run guide with demo logins
 HowToRun.md
+seed-credentials.local.json

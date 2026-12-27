@@ -40,8 +40,5 @@ lerna-debug.log*
 *.sln
 *.sw?
 
-
-
-
-
-
+# Local run guide with demo logins
+HowToRun.md

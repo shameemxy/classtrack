@@ -69,7 +69,7 @@ You need Node.js and a MongoDB database, either local or on Atlas.
    npm run dev --prefix client
    ```
 
-The seed script creates one admin, one teacher, one student and one parent for local testing, plus a sample exam and grade. Their logins are in [HowToRun.md](HowToRun.md). New accounts are created by an admin. Students see only their own profile, grades, submissions and attendance. A parent sees the same for students who list the parent's email under `guardians`.
+The seed script creates one admin, one teacher, one student and one parent for local testing, plus a sample exam and grade. Their logins are at the top of `server/src/seed/demo.js`. To add only what is missing, without deleting anything, run `npm run seed:demo --prefix server`. New accounts are created by an admin. Students see only their own profile, grades, submissions and attendance. A parent sees the same for students who list the parent's email under `guardians`.
 
 Run the server tests with `npm test --prefix server`. They use a temporary in-memory MongoDB, which is downloaded on the first run.
 

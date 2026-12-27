@@ -12,12 +12,13 @@ const mongoose = require('mongoose');
 const { MongoMemoryServer } = require('mongodb-memory-server');
 
 const seed = path.join(__dirname, '../src/seed/seed.js');
+const demoSeed = path.join(__dirname, '../src/seed/demo.js');
 
 // Runs outside the server folder, so server/.env is never loaded.
-const runSeed = (args, env) =>
+const runSeed = (args, env, script = seed) =>
   new Promise((resolve) => {
     const options = { cwd: os.tmpdir(), env: { ...process.env, ...env }, timeout: 30000 };
-    execFile(process.execPath, [seed, ...args], options, (error, stdout, stderr) =>
+    execFile(process.execPath, [script, ...args], options, (error, stdout, stderr) =>
       resolve({ code: error ? error.code : 0, output: stdout + stderr })
     );
   });
@@ -60,6 +61,46 @@ it('with --force loads sample data the parent can read, and can be re-run', asyn
     const res = await request(app).get('/api/grades').set('Authorization', `Bearer ${login.body.token}`);
     assert.equal(res.body.length, 1);
     assert.equal(res.body[0].marks, 86);
+  } finally {
+    await mongoose.disconnect();
+    await mongod.stop();
+  }
+});
+
+it('demo seed adds only what is missing and keeps existing records', async () => {
+  const mongod = await MongoMemoryServer.create();
+  try {
+    const env = { MONGO_URI: mongod.getUri('demotest'), NODE_ENV: 'test' };
+    await mongoose.connect(env.MONGO_URI);
+    const User = require('../src/models/User');
+    await User.create({ name: 'Real Admin', email: 'admin@classtrack.dev', password: 'my-own-password', role: 'admin' });
+
+    const first = await runSeed([], env, demoSeed);
+    assert.equal(first.code, 0, first.output);
+    const count = async () => {
+      const collections = await mongoose.connection.db.listCollections().toArray();
+      const sizes = await Promise.all(collections.map(({ name }) => mongoose.connection.db.collection(name).countDocuments()));
+      return sizes.reduce((sum, size) => sum + size, 0);
+    };
+    const before = await count();
+    const second = await runSeed([], env, demoSeed);
+    assert.match(second.output, /0 record\(s\) added/);
+    assert.equal(await count(), before);
+
+    const app = require('../src/index');
+    const login = (email, password) => request(app).post('/api/auth/login').send({ email, password });
+    assert.equal((await login('admin@classtrack.dev', 'my-own-password')).status, 200);
+
+    // Five students in the class: the student and the parent each see one.
+    for (const [email, password, seen] of [['student@classtrack.dev', 'Student123!', 1], ['parent@classtrack.dev', 'Parent123!', 1], ['teacher@classtrack.dev', 'Teacher123!', 5]]) {
+      const { token } = (await login(email, password)).body;
+      const get = (url) => request(app).get(url).set('Authorization', `Bearer ${token}`);
+      const attendance = (await get('/api/attendance')).body;
+      assert.equal(attendance.length, 20);
+      assert.ok(attendance.every((day) => day.records.length === seen), email);
+      const grades = (await get('/api/grades')).body;
+      assert.equal(grades.length, seen * 3, email);
+    }
   } finally {
     await mongoose.disconnect();
     await mongod.stop();

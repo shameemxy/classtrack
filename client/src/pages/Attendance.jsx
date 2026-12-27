@@ -1,212 +1,133 @@
-// client/src/pages/Attendance.jsx
-
-import { useEffect, useState, useCallback } from 'react';
-import api from '../services/api.js';
+import { useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import FamilyPage from '../components/FamilyPage.jsx';
+import Matrix from '../components/Matrix.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
+import { STATUS, className, dayKey, get, isStaff, registerDay, messageOf, niceDay, percent, presence, todayKey, useLoad } from '../lib/school.js';
+import api from '../services/api.js';
+import { Button, Empty, Problem, SaveButton, Scroll, Select, StatusCell, StatusKey, Tile, Waiting } from '../ui.jsx';
+import { Register } from '../icons.jsx';
 
-// --- Helper component for the 4 status buttons ---
-const StatusButtons = ({ currentStatus, onUpdate }) => {
-  const statuses = ['present', 'absent', 'late', 'excused'];
-  
-  const baseStyle = "px-3 py-1 text-sm font-medium rounded border transition-colors";
-  const activeStyles = {
-    present: 'bg-green-600 text-white border-green-600',
-    absent: 'bg-red-600 text-white border-red-600',
-    late: 'bg-yellow-500 text-white border-yellow-500',
-    excused: 'bg-blue-600 text-white border-blue-600',
+const sortRooms = (rooms) => [...rooms].sort((a, b) => className(a).localeCompare(className(b), 'en', { numeric: true }));
+
+/** Four choices for one student. Real radio buttons, so arrow keys work. */
+const Choice = ({ student, value, onChange }) => (
+  <fieldset className="flex gap-1.5">
+    <legend className="sr-only">{student.name}</legend>
+    {Object.entries(STATUS).map(([key, { letter, name, cell }]) => (
+      <label key={key} title={name} className={`press grid size-10 place-items-center rounded-xl text-[15px] font-semibold has-[:focus-visible]:outline has-[:focus-visible]:outline-[3px] has-[:focus-visible]:outline-offset-1 has-[:focus-visible]:outline-sky-text ${value === key ? `${cell} ring-2 ring-coal` : 'bg-mist text-[#4a5562] hover:bg-sky'}`}>
+        <input type="radio" className="sr-only" name={`status-${student._id}`} value={key} checked={value === key} onChange={() => onChange(key)} aria-label={name} />
+        <span aria-hidden="true">{letter}</span>
+      </label>
+    ))}
+  </fieldset>
+);
+
+function RegisterPage() {
+  const [params, setParams] = useSearchParams();
+  const { data: rooms, error: roomError, reload: reloadRooms } = useLoad(async () => {
+    const [classes, teachers] = await Promise.all([get('/classes'), get('/teachers')]);
+    return { classes: sortRooms(classes), teachers };
+  }, []);
+  const { user } = useAuth();
+  const me = rooms?.teachers.find(({ userId }) => userId?._id === user.id);
+  const room = rooms?.classes.find(({ _id }) => _id === params.get('class')) ?? rooms?.classes.find(({ homeroomTeacher }) => me && homeroomTeacher === me._id) ?? rooms?.classes[0];
+
+  const { data, error, reload } = useLoad(async () => {
+    if (!room) return null;
+    const [students, days] = await Promise.all([get('/students', { classId: room._id }), get('/attendance', { classId: room._id })]);
+    return { roomId: room._id, students: students.sort((a, b) => (a.rollNumber ?? '').localeCompare(b.rollNumber ?? '')), days };
+  }, [room?._id]);
+  const date = params.get('date') || registerDay(data?.days);
+  const choose = (next) => setParams({ class: room._id, date, ...next }, { replace: true });
+  const saved = data?.days.find((day) => dayKey(day.date) === date);
+  const [marks, setMarks] = useState({});
+  const [problem, setProblem] = useState('');
+  useEffect(() => { setMarks(Object.fromEntries((saved?.records ?? []).map(({ studentId, status }) => [studentId, status]))); setProblem(''); }, [saved, date, room?._id]);
+
+  const counts = useMemo(() => Object.keys(STATUS).map((key) => [key, Object.values(marks).filter((value) => value === key).length]), [marks]);
+  if (roomError || error) return <Problem retry={roomError ? reloadRooms : reload}>{roomError || error}</Problem>;
+  if (!rooms) return <Waiting label="Loading classes" className="h-96" />;
+  if (!room) return <Empty>Add a class first. Registers belong to a class.</Empty>;
+
+  const ready = data?.roomId === room._id;
+  const left = ready ? data.students.filter(({ _id }) => !marks[_id]).length : 0;
+  const save = async () => {
+    setProblem('');
+    const remarks = Object.fromEntries((saved?.records ?? []).map((record) => [record.studentId, record]));
+    const records = data.students.map(({ _id }) => ({ studentId: _id, status: marks[_id], ...(remarks[_id]?.status === marks[_id] && remarks[_id].remarks && { remarks: remarks[_id].remarks }) }));
+    try {
+      if (saved) await api.put(`/attendance/${saved._id}`, { records });
+      else await api.post('/attendance', { date, classId: room._id, records, ...(me && { teacherId: me._id }) });
+      await reload();
+      return true;
+    } catch (failure) {
+      setProblem(failure.response?.status === 409 ? 'Someone saved this register a moment ago. Their version is shown now.' : messageOf(failure, 'The register was not saved. Try again.'));
+      if (failure.response?.status === 409) reload();
+      return false;
+    }
   };
-  const inactiveStyle = "bg-gray-100 text-gray-700 hover:bg-gray-200";
 
   return (
-    <div className="flex items-center flex-wrap gap-2">
-      {statuses.map((status) => (
-        <button
-          key={status}
-          onClick={() => onUpdate(status)}
-          className={`${baseStyle} ${currentStatus === status ? activeStyles[status] : inactiveStyle}`}
-        >
-          {status.charAt(0).toUpperCase() + status.slice(1)}
-        </button>
-      ))}
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center gap-2.5">
+        <Select className="max-sm:flex-[1_1_40%]" label="Class" value={room._id} onChange={(value) => choose({ class: value })} options={rooms.classes.map((group) => ({ value: group._id, name: className(group) }))} />
+        <label className="flex h-11 min-w-0 items-center rounded-full border max-sm:flex-[1_1_40%] border-[#c9d1db] bg-white px-4 hover:border-coal"><span className="sr-only">Day</span><input type="date" value={date} max={todayKey()} onChange={(event) => event.target.value && choose({ date: event.target.value })} className="w-full min-w-0 bg-transparent text-[15px] font-medium outline-none" /></label>
+        <Button tone="line" disabled={!ready} onClick={() => setMarks(Object.fromEntries(data.students.map(({ _id }) => [_id, marks[_id] ?? 'present'])))}>Mark the rest present</Button>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 max-sm:contents sm:ml-auto">
+          <p className="text-[15px] text-slate max-sm:order-last max-sm:w-full" role="status">{!ready ? '' : left ? `${left} still to mark` : counts.filter(([, count]) => count).map(([key, count]) => `${count} ${key}`).join(', ')}</p>
+          <SaveButton key={`${room._id} ${date}`} action={save} disabled={!ready || left > 0 || !data.students.length}>{saved ? 'Save changes' : 'Save register'}</SaveButton>
+        </div>
+      </div>
+      <Problem>{problem}</Problem>
+      {!ready ? <Waiting label="Loading the register" className="h-[420px]" /> : data.students.length === 0 ? <Empty>No students are in {className(room)} yet.</Empty> : (
+        <>
+          <div className="max-lg:hidden"><Matrix students={data.students} days={data.days} count={10} mark={{ date, render: (student) => <Choice student={student} value={marks[student._id]} onChange={(status) => setMarks((old) => ({ ...old, [student._id]: status }))} /> }} /></div>
+          <div className="lg:hidden">
+            <h2 className="mb-2 text-[20px]">{niceDay(date, { weekday: 'long', day: 'numeric', month: 'long' })}</h2>
+            <ul>{data.students.map((student) => <li key={student._id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-line py-3 last:border-0"><span><span className="block text-[16px] font-semibold leading-tight">{student.name}</span><span className="text-[13px] text-slate">{student.rollNumber}</span></span><SmallChoice student={student} value={marks[student._id]} onChange={(status) => setMarks((old) => ({ ...old, [student._id]: status }))} /></li>)}</ul>
+            <div className="mt-4"><StatusKey /></div>
+          </div>
+        </>
+      )}
     </div>
   );
-};
+}
+const SmallChoice = ({ student, value, onChange }) => (
+  <div role="group" aria-label={student.name} className="flex gap-1.5">{Object.entries(STATUS).map(([key, { letter, name, cell }]) => <button key={key} type="button" aria-label={name} aria-pressed={value === key} onClick={() => onChange(key)} className={`press size-11 rounded-xl text-[15px] font-semibold ${value === key ? `${cell} ring-2 ring-coal` : 'bg-mist text-[#4a5562]'}`}>{letter}</button>)}</div>
+);
 
-// --- New component for the Student's View ---
-const StudentAttendanceView = () => {
+function History({ child }) {
   const { user } = useAuth();
-  const [attendanceHistory, setAttendanceHistory] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [childNames, setChildNames] = useState({});
-
-  useEffect(() => {
-    const fetchStudentHistory = async () => {
-      try {
-        const res = await api.get('/attendance');
-        // Each day holds only this user's entries (or their children's), newest first.
-        const rows = res.data.flatMap((doc) =>
-          doc.records.map((record) => ({
-            studentId: record.studentId,
-            date: new Date(doc.date).toLocaleDateString(),
-            status: record.status,
-          }))
-        );
-        // A parent with several children needs to know whose entry is whose.
-        const ids = [...new Set(rows.map((row) => row.studentId))];
-        if (ids.length > 1) {
-          const profiles = await Promise.all(ids.map((id) => api.get(`/students/${id}`)));
-          setChildNames(Object.fromEntries(profiles.map(({ data }) => [data._id, data.name])));
-        }
-        setAttendanceHistory(rows);
-      } catch (error) {
-        console.error("Could not fetch attendance history", error);
-      } finally {
-        setLoading(false);
-      }
-    };
-    
-    fetchStudentHistory();
-  }, [user]);
-
-  const showName = Object.keys(childNames).length > 1;
-
-  if (loading) return <div className="text-center p-4">Loading your attendance history...</div>;
-  
+  const statuses = child.history.map(({ status }) => status);
+  const count = (key) => statuses.filter((status) => status === key).length;
+  if (!statuses.length) return <Empty>No registers have been taken yet.</Empty>;
+  const weeks = child.history.reduce((out, day) => {
+    const time = new Date(day.date);
+    const monday = new Date(time.getTime() - ((time.getUTCDay() + 6) % 7) * 86400000).toISOString().slice(0, 10);
+    (out[monday] ??= {})[time.getUTCDay()] = day;
+    return out;
+  }, {});
   return (
-    <div className="bg-white rounded-lg shadow p-4">
-      <h2 className="text-xl font-bold text-gray-800 mb-4">Your Attendance History</h2>
-      <div className="overflow-x-auto">
-        <table className="min-w-full divide-y divide-gray-200">
-          <thead className="bg-gray-50">
-            <tr>
-              <th scope="col" className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Date</th>
-              {showName && <th scope="col" className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Student</th>}
-              <th scope="col" className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Status</th>
-            </tr>
-          </thead>
-          <tbody className="bg-white divide-y divide-gray-200">
-            {attendanceHistory.map((record, index) => (
-              <tr key={index}>
-                <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">{record.date}</td>
-                {showName && <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{childNames[record.studentId]}</td>}
-                <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{record.status.charAt(0).toUpperCase() + record.status.slice(1)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        {attendanceHistory.length === 0 && <div className="text-center p-4 text-gray-500">No attendance records found.</div>}
+    <div className="grid gap-8 xl:grid-cols-[1fr_300px]">
+      <section aria-label="Every school day">
+        <h2 className="mb-4 text-[23px]">{user.role === 'student' ? 'Your last' : `${child.name.split(' ')[0]}'s last`} {statuses.length} school days</h2>
+        <Scroll label="School days by week">
+          <table className="w-full min-w-[440px]">
+            <thead><tr>{['Week of', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri'].map((name) => <th key={name} scope="col" className="pb-3 text-left text-[14px] font-normal text-slate">{name}</th>)}</tr></thead>
+            <tbody>{Object.keys(weeks).sort().reverse().map((monday) => <tr key={monday}><th scope="row" className="py-2 text-left text-[16px] font-semibold">{niceDay(monday, { day: 'numeric', month: 'long' })}</th>{[1, 2, 3, 4, 5].map((day) => <td key={day} className="py-2">{weeks[monday][day] ? <span className="inline-flex items-center gap-2 text-[14px]"><StatusCell status={weeks[monday][day].status} date={weeks[monday][day].date} /><span className="max-sm:hidden">{STATUS[weeks[monday][day].status].name}</span></span> : <span className="text-[14px] text-slate">No register</span>}</td>)}</tr>)}</tbody>
+          </table>
+        </Scroll>
+      </section>
+      <div className="grid content-start gap-4 sm:grid-cols-2 xl:grid-cols-1">
+        <Tile tone="sky" icon={Register} value={percent(presence(statuses))} label="Attendance" note={`${count('present') + count('late')} days in school`} />
+        <div className="rounded-tile bg-cream p-5"><p className="text-[16px] font-semibold">Late {count('late')}, absent {count('absent')}, excused {count('excused')}</p><p className="mt-1.5 text-[14px] leading-relaxed">Excused days do not lower the percentage. Late counts as in school.</p></div>
       </div>
     </div>
   );
-};
-
+}
 
 export default function Attendance() {
   const { user } = useAuth();
-  const [classes, setClasses] = useState([]);
-  const [students, setStudents] = useState([]);
-  const [classId, setClassId] = useState('');
-  const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
-  const [records, setRecords] = useState([]);
-  const [saving, setSaving] = useState(false);
-  const [loading, setLoading] = useState(false);
-
-  useEffect(() => {
-    if (user.role === 'teacher' || user.role === 'admin') {
-      api.get('/classes').then((res) => setClasses(res.data));
-    }
-  }, [user.role]);
-
-  const fetchAttendanceData = useCallback(async () => {
-    if (!classId || !date) return;
-    setLoading(true);
-    try {
-      const studentsRes = await api.get('/students', { params: { classId } });
-      setStudents(studentsRes.data);
-      const attendanceRes = await api.get('/attendance', { params: { classId, date } });
-      if (attendanceRes.data.length > 0) {
-        setRecords(attendanceRes.data[0].records);
-      } else {
-        setRecords(studentsRes.data.map((s) => ({ studentId: s._id, status: 'present' })));
-      }
-    } catch (error) {
-      console.error("Failed to fetch data:", error);
-      setStudents([]); setRecords([]);
-    } finally {
-      setLoading(false);
-    }
-  }, [classId, date]);
-
-  useEffect(() => {
-    if (user.role === 'teacher' || user.role === 'admin') {
-      fetchAttendanceData();
-    }
-  }, [fetchAttendanceData, user.role]);
-
-  const updateStatus = (studentId, newStatus) => {
-    setRecords((prev) =>
-      prev.map((r) => (r.studentId === studentId ? { ...r, status: newStatus } : r))
-    );
-  };
-
-  const save = async () => {
-    setSaving(true);
-    try {
-      await api.post('/attendance', { date, classId, records });
-      alert('Attendance saved');
-    } catch (e) {
-      alert('Failed to save attendance. A record for this day may already exist.');
-    } finally {
-      setSaving(false);
-    }
-  };
-  
-  // --- This is the main router for this page ---
-  if (user.role === 'student' || user.role === 'parent') {
-    return <StudentAttendanceView />;
-  }
-  
-  if (user.role === 'teacher' || user.role === 'admin') {
-    return (
-      <div className="bg-white rounded-lg shadow p-4">
-        <div className="flex flex-wrap gap-4 items-end mb-4 pb-4 border-b">
-          <div>
-            <label className="block text-sm font-medium text-gray-700">Class</label>
-            <select className="mt-1 block w-full pl-3 pr-10 py-2 text-base border-gray-300 focus:outline-none focus:ring-primary focus:border-primary sm:text-sm rounded-md" value={classId} onChange={(e) => setClassId(e.target.value)}>
-              <option value="">Select a class</option>
-              {classes.map((c) => (
-                <option key={c._id} value={c._id}>{c.name} - {c.section}</option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <label className="block text-sm font-medium text-gray-700">Date</label>
-            <input className="mt-1 block w-full pl-3 pr-10 py-2 text-base border-gray-300 focus:outline-none focus:ring-primary focus:border-primary sm:text-sm rounded-md" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
-          </div>
-          <button className="ml-auto bg-primary text-white rounded-md px-4 py-2 text-sm font-medium hover:bg-blue-800 disabled:bg-gray-400" onClick={save} disabled={!classId || saving || loading}>
-            {saving ? 'Saving...' : 'Save Attendance'}
-          </button>
-        </div>
-        <div className="space-y-3">
-          {loading && <div className="text-center p-4">Loading students...</div>}
-          {!loading && students.map((s) => (
-            <div key={s._id} className="flex items-center justify-between border-b py-3">
-              <div>
-                <div className="font-medium text-gray-800">{s.name}</div>
-                <div className="text-xs text-gray-500">{s.rollNumber}</div>
-              </div>
-              <StatusButtons
-                currentStatus={records.find((r) => r.studentId === s._id)?.status}
-                onUpdate={(newStatus) => updateStatus(s._id, newStatus)}
-              />
-            </div>
-          ))}
-          {!loading && !classId && <div className="text-center p-4 text-gray-500">Please select a class and date to view or mark attendance.</div>}
-          {!loading && classId && students.length === 0 && <div className="text-center p-4 text-gray-500">No students found in this class.</div>}
-        </div>
-      </div>
-    );
-  }
-
-  return null; // Should not be reached
+  return isStaff(user) ? <RegisterPage /> : <FamilyPage>{(child) => <History child={child} />}</FamilyPage>;
 }

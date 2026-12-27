@@ -1,67 +1,57 @@
-// client/src/pages/Announcements.jsx
-
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import { useAuth } from '../context/AuthContext.jsx';
+import { Plus } from '../icons.jsx';
+import { AUDIENCE, relevant } from '../lib/news.js';
+import { TONE, className, get, isStaff, loadFamily, messageOf, useLoad, whenText } from '../lib/school.js';
 import api from '../services/api.js';
-import { useAuth } from '../context/AuthContext.jsx'; // <-- Import useAuth
+import { Button, Drawer, Empty, Field, Problem, SaveButton, Waiting } from '../ui.jsx';
+
+const AUDIENCE_TONE = { all: 'sky', teachers: 'mint', students: 'cream', parents: 'rose', class: 'lilac' };
+
+function Write({ classes, userId, onSaved }) {
+  const [form, setForm] = useState({ title: '', content: '', targetAudience: 'all', classId: classes[0]?._id ?? '' });
+  const [error, setError] = useState('');
+  const set = (key) => (event) => setForm({ ...form, [key]: event.target.value });
+  const save = async () => {
+    if (!form.title.trim() || !form.content.trim()) { setError('Write a title and a message.'); return false; }
+    setError('');
+    const { classId, ...rest } = form;
+    try { await api.post('/announcements', { ...rest, createdBy: userId, ...(form.targetAudience === 'class' && { classId }) }); await onSaved(); setForm({ ...form, title: '', content: '' }); return true; } catch (failure) { setError(messageOf(failure, 'The announcement was not sent. Try again.')); return false; }
+  };
+  return (
+    <div className="space-y-5">
+      <Problem>{error}</Problem>
+      <Field label="For" as="select" value={form.targetAudience} onChange={set('targetAudience')}>{Object.entries(AUDIENCE).map(([value, name]) => <option key={value} value={value}>{name}</option>)}</Field>
+      {form.targetAudience === 'class' && <Field label="Class" as="select" value={form.classId} onChange={set('classId')}>{classes.map((room) => <option key={room._id} value={room._id}>{className(room)}</option>)}</Field>}
+      <Field label="Title" value={form.title} onChange={set('title')} />
+      <Field label="Message" as="textarea" rows={5} value={form.content} onChange={set('content')} />
+      <SaveButton action={save} busy="Sending" done="Sent" className="w-full">Send announcement</SaveButton>
+    </div>
+  );
+}
 
 export default function Announcements() {
-  const { user } = useAuth(); // <-- Get the current user
-  const [announcements, setAnnouncements] = useState([]);
-  const [form, setForm] = useState({ title: '', content: '', targetAudience: 'all' });
-
-  const load = async () => {
-    const { data } = await api.get('/announcements');
-    setAnnouncements(data);
-  };
-
-  useEffect(() => {
-    load().catch(() => {});
-  }, []);
-
-  const create = async (e) => {
-    e.preventDefault();
-    await api.post('/announcements', form);
-    setForm({ title: '', content: '', targetAudience: 'all' });
-    await load();
-  };
-
-  const isPrivilegedUser = user?.role === 'admin' || user?.role === 'teacher';
-
+  const { user } = useAuth();
+  const staff = isStaff(user);
+  const { data, error, reload } = useLoad(async () => {
+    const [items, classes, family] = await Promise.all([get('/announcements'), get('/classes'), staff ? [] : loadFamily()]);
+    return { classes, items: items.filter((item) => relevant(item, user, staff ? null : family.map(({ classId }) => classId))) };
+  }, [user.id]);
+  const [open, setOpen] = useState(false);
+  if (error) return <Problem retry={reload}>{error}</Problem>;
+  if (!data) return <Waiting label="Loading news" className="h-96" />;
   return (
-    <div className="grid gap-6 grid-cols-1 lg:grid-cols-3">
-      <div className={isPrivilegedUser ? "lg:col-span-2" : "col-span-full"}>
-        <div className="bg-white rounded-lg shadow p-4">
-          <h2 className="text-lg font-semibold mb-3">Announcements</h2>
-          <div className="space-y-3">
-            {announcements.map((a) => (
-              <div key={a._id} className="p-3 border rounded">
-                <div className="font-semibold">{a.title}</div>
-                <div className="text-sm text-gray-600">{a.content}</div>
-                <div className="text-xs text-gray-500 uppercase">{a.targetAudience}</div>
-              </div>
-            ))}
-            {announcements.length === 0 && <div className="text-sm text-gray-500">No announcements</div>}
-          </div>
-        </div>
-      </div>
-      
-      {/* --- This form will now only render for admins and teachers --- */}
-      {isPrivilegedUser && (
-        <div className="bg-white rounded-lg shadow p-4">
-          <h2 className="text-lg font-semibold mb-3">Create Announcement</h2>
-          <form className="space-y-3" onSubmit={create}>
-            <input className="w-full border rounded px-3 py-2" placeholder="Title" value={form.title} onChange={(e) => setForm((f) => ({ ...f, title: e.target.value }))} required />
-            <textarea className="w-full border rounded px-3 py-2" placeholder="Content" value={form.content} onChange={(e) => setForm((f) => ({ ...f, content: e.target.value }))} required />
-            <select className="w-full border rounded px-3 py-2" value={form.targetAudience} onChange={(e) => setForm((f) => ({ ...f, targetAudience: e.target.value }))}>
-              <option value="all">All</option>
-              <option value="teachers">Teachers</option>
-              <option value="students">Students</option>
-              <option value="parents">Parents</option>
-            </select>
-            <button className="w-full bg-primary text-white rounded py-2">Save</button>
-          </form>
-        </div>
-      )}
+    <div className="space-y-5">
+      {staff && <Button onClick={() => setOpen(true)}><Plus size={18} weight={2.2} />Write an announcement</Button>}
+      {data.items.length === 0 && <Empty>Nothing new.</Empty>}
+      <ul className="max-w-4xl">
+        {data.items.map((item) => {
+          const tone = TONE[AUDIENCE_TONE[item.targetAudience]];
+          const days = item.createdAt.slice(0, 10);
+          return <li key={item._id} className="grid gap-x-8 gap-y-2 border-b border-line py-5 last:border-0 sm:grid-cols-[130px_1fr]"><span><span className={`inline-block rounded-full px-3 py-1 text-[14px] font-medium ${tone.box} ${tone.text}`}>{item.targetAudience === 'class' ? className(data.classes.find(({ _id }) => _id === item.classId)) : AUDIENCE[item.targetAudience]}</span><span className="ml-3 text-[14px] text-slate sm:ml-1 sm:mt-1.5 sm:block">{whenText(days)}</span></span><span><h2 className="text-[20px] leading-tight">{item.title}</h2><p className="mt-1.5 text-[16px] leading-relaxed text-[#3c4552]">{item.content}</p></span></li>;
+        })}
+      </ul>
+      <Drawer open={open} title="Write an announcement" onClose={() => setOpen(false)}><Write classes={data.classes} userId={user.id} onSaved={reload} /></Drawer>
     </div>
   );
 }

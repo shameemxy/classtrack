@@ -23,20 +23,7 @@ export function AuthProvider({ children }) {
     setLoading(true);
     try {
       const { data } = await api.post('/auth/login', { email, password });
-      setToken(data.token);
-      setUser(data.user);
-      localStorage.setItem('token', data.token);
-      localStorage.setItem('user', JSON.stringify(data.user));
-      return data.user;
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const signup = async (payload) => {
-    setLoading(true);
-    try {
-      const { data } = await api.post('/auth/signup', payload);
+      api.defaults.headers.common.Authorization = `Bearer ${data.token}`;
       setToken(data.token);
       setUser(data.user);
       localStorage.setItem('token', data.token);
@@ -54,7 +41,7 @@ export function AuthProvider({ children }) {
     localStorage.removeItem('user');
   };
 
-  const value = useMemo(() => ({ user, token, loading, login, signup, logout }), [user, token, loading]);
+  const value = useMemo(() => ({ user, token, loading, login, logout }), [user, token, loading]);
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 

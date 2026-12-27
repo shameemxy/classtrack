@@ -9,6 +9,7 @@
     "start": "node src/index.js",
     "seed": "node src/seed/seed.js",
     "seed:demo": "node src/seed/demo.js",
+    "seed:showcase": "node src/seed/showcase.js",
     "test": "node --test"
   },
   "dependencies": {

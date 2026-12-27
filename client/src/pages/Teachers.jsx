@@ -1,118 +1,72 @@
-// client/src/pages/Teachers.jsx
-
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import { Link } from 'react-router-dom';
+import { Plus } from '../icons.jsx';
+import { TONE, className, get, messageOf, subjectTone, useLoad } from '../lib/school.js';
 import api from '../services/api.js';
-import { useAuth } from '../context/AuthContext.jsx';
+import { Button, Drawer, Empty, Field, Problem, SaveButton, Scroll, Td, Th, Waiting, Who, buttonClass } from '../ui.jsx';
+
+const BLANK = { name: '', email: '', password: '', qualifications: '', subjects: '', phone: '' };
+const list = (text) => text.split(',').map((word) => word.trim()).filter(Boolean);
+
+function AddTeacher({ onSaved }) {
+  const [form, setForm] = useState(BLANK);
+  const [error, setError] = useState('');
+  const set = (key) => (event) => setForm({ ...form, [key]: event.target.value });
+  const save = async () => {
+    if (!form.name.trim() || !form.email.includes('@') || form.password.length < 6) { setError('Fill in the name, a valid email and a password of at least 6 characters.'); return false; }
+    setError('');
+    try {
+      const { data } = await api.post('/auth/signup', { name: form.name.trim(), email: form.email.trim(), password: form.password, role: 'teacher' });
+      await api.post('/teachers', { userId: data.user.id, qualifications: list(form.qualifications), subjects: list(form.subjects), contact: { phone: form.phone, email: form.email.trim() } });
+      setForm(BLANK);
+      await onSaved();
+      return true;
+    } catch (failure) { setError(messageOf(failure, 'The teacher was not added. Try again.')); return false; }
+  };
+  return (
+    <div className="space-y-5">
+      <Problem>{error}</Problem>
+      <Field label="Full name" value={form.name} onChange={set('name')} />
+      <Field label="Email" type="email" value={form.email} onChange={set('email')} hint="The teacher signs in with this." />
+      <Field label="First password" type="password" autoComplete="new-password" value={form.password} onChange={set('password')} hint="At least 6 characters." />
+      <Field label="Subjects" value={form.subjects} onChange={set('subjects')} placeholder="Maths, Physics" hint="Put a comma between subjects." />
+      <Field label="Qualifications" value={form.qualifications} onChange={set('qualifications')} placeholder="M.Sc, B.Ed" />
+      <Field label="Phone" type="tel" value={form.phone} onChange={set('phone')} />
+      <SaveButton action={save} busy="Adding" done="Added" className="w-full">Add teacher</SaveButton>
+    </div>
+  );
+}
 
 export default function Teachers() {
-  const { signup } = useAuth();
-  const [teachers, setTeachers] = useState([]);
-  const initialFormState = { name: '', email: '', password: '', qualifications: '', subjects: '', phone: '' };
-  const [form, setForm] = useState(initialFormState);
-  const [loading, setLoading] = useState(false);
-
-  const loadTeachers = async () => {
-    try {
-      const { data } = await api.get('/teachers');
-      setTeachers(data);
-    } catch (error) {
-      console.error("Failed to load teachers", error);
-    }
-  };
-
-  useEffect(() => {
-    loadTeachers();
+  const { data, error, reload } = useLoad(async () => {
+    const [teachers, classes, lessons] = await Promise.all(['/teachers', '/classes', '/timetables'].map((url) => get(url)));
+    return { teachers: teachers.sort((a, b) => (a.userId?.name ?? '').localeCompare(b.userId?.name ?? '')), classes, lessons };
   }, []);
-
-  const handleCreate = async (e) => {
-    e.preventDefault();
-    if (!form.email || !form.password || !form.name) {
-      alert('Name, Email, and Password are required.');
-      return;
-    }
-    setLoading(true);
-    try {
-      // Step 1: Create the User account with 'teacher' role
-      const userPayload = {
-        name: form.name,
-        email: form.email,
-        password: form.password,
-        role: 'teacher',
-      };
-      const newUser = await signup(userPayload);
-
-      // Step 2: Create the Teacher Profile linked to the new User
-      const teacherProfilePayload = {
-        userId: newUser.id,
-        qualifications: form.qualifications.split(',').map(q => q.trim()).filter(q => q),
-        subjects: form.subjects.split(',').map(s => s.trim()).filter(s => s),
-        contact: {
-          phone: form.phone,
-          email: form.email,
-        },
-      };
-      await api.post('/teachers', teacherProfilePayload);
-
-      alert(`Teacher '${form.name}' created successfully.`);
-      setForm(initialFormState);
-      await loadTeachers();
-    } catch (err) {
-      alert(err?.response?.data?.message || 'Failed to create teacher. The email may already be in use.');
-      console.error("Teacher creation failed", err);
-    } finally {
-      setLoading(false);
-    }
-  };
-
+  const [open, setOpen] = useState(false);
+  if (error) return <Problem retry={reload}>{error}</Problem>;
+  if (!data) return <Waiting label="Loading teachers" className="h-96" />;
   return (
-    <div className="grid gap-6 grid-cols-1 lg:grid-cols-3">
-      <div className="lg:col-span-2 bg-white rounded-lg shadow p-4">
-        <h2 className="text-lg font-semibold mb-3">Teacher Roster</h2>
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead className="bg-gray-50">
-              <tr className="text-left">
-                <th className="p-2">Name</th>
-                <th className="p-2">Subjects</th>
-                <th className="p-2">Contact</th>
-              </tr>
-            </thead>
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center gap-2.5"><p className="mr-auto text-[15px] text-slate">{data.teachers.length} teachers</p><Link to="/signup" className={buttonClass('line')}>Create another login</Link><Button onClick={() => setOpen(true)}><Plus size={18} weight={2.2} />Add a teacher</Button></div>
+      {data.teachers.length === 0 ? <Empty>No teachers yet. Add the first one.</Empty> : (
+        <Scroll label="Teachers">
+          <table className="w-full min-w-[880px]">
+            <thead><tr><Th>Name</Th><Th>Subjects</Th><Th>Class teacher of</Th><Th>Email</Th><Th className="text-right">Lessons a week</Th></tr></thead>
             <tbody>
-              {teachers.map((t) => (
-                <tr key={t._id} className="border-b">
-                  <td className="p-2 font-medium">{t.userId?.name || 'N/A'}</td>
-                  <td className="p-2">{t.subjects.join(', ')}</td>
-                  <td className="p-2">{t.contact?.email || t.contact?.phone || 'N/A'}</td>
+              {data.teachers.map((teacher) => (
+                <tr key={teacher._id}>
+                  <Td><Who name={teacher.userId?.name ?? 'No name'} note={teacher.qualifications.join(', ')} /></Td>
+                  <Td><span className="flex flex-wrap gap-1.5">{teacher.subjects.map((subject) => <span key={subject} className={`rounded-full px-3 py-1 text-[14px] font-medium ${TONE[subjectTone(subject)].box} ${TONE[subjectTone(subject)].text}`}>{subject}</span>)}</span></Td>
+                  <Td>{data.classes.filter(({ homeroomTeacher }) => homeroomTeacher === teacher._id).map(className).join(', ') || 'None'}</Td>
+                  <Td className="text-[15px]">{teacher.contact?.email || teacher.contact?.phone || 'Not recorded'}</Td>
+                  <Td className="text-right font-semibold tabular-nums">{data.lessons.filter(({ teacherId }) => teacherId?._id === teacher._id).length}</Td>
                 </tr>
               ))}
-              {teachers.length === 0 && (
-                <tr>
-                  <td className="p-2 text-gray-500" colSpan="3">No teachers found.</td>
-                </tr>
-              )}
             </tbody>
           </table>
-        </div>
-      </div>
-
-      <div className="bg-white rounded-lg shadow p-4">
-        <h2 className="text-lg font-semibold mb-3">Add New Teacher</h2>
-        <form className="space-y-3" onSubmit={handleCreate}>
-          <p className="text-sm font-medium text-gray-700">Login Credentials</p>
-          <input className="w-full border rounded px-3 py-2" placeholder="Full Name" value={form.name} onChange={(e) => setForm(f => ({ ...f, name: e.target.value }))} required />
-          <input className="w-full border rounded px-3 py-2" placeholder="Login Email" value={form.email} onChange={(e) => setForm(f => ({ ...f, email: e.target.value }))} type="email" required />
-          <input className="w-full border rounded px-3 py-2" placeholder="Password" value={form.password} onChange={(e) => setForm(f => ({ ...f, password: e.target.value }))} type="password" required />
-          
-          <div className="pt-2 border-t">
-            <p className="text-sm font-medium text-gray-700 mt-2">Profile Information</p>
-            <input className="w-full border rounded px-3 py-2" placeholder="Contact Phone" value={form.phone} onChange={(e) => setForm(f => ({ ...f, phone: e.target.value }))} />
-            <input className="w-full border rounded px-3 py-2 mt-2" placeholder="Qualifications (comma-separated)" value={form.qualifications} onChange={(e) => setForm(f => ({ ...f, qualifications: e.target.value }))} />
-            <input className="w-full border rounded px-3 py-2 mt-2" placeholder="Subjects Taught (comma-separated)" value={form.subjects} onChange={(e) => setForm(f => ({ ...f, subjects: e.target.value }))} />
-          </div>
-
-          <button disabled={loading} className="w-full bg-primary text-white rounded py-2">{loading ? 'Saving...' : 'Save Teacher'}</button>
-        </form>
-      </div>
+        </Scroll>
+      )}
+      <Drawer open={open} title="Add a teacher" onClose={() => setOpen(false)}><AddTeacher onSaved={reload} /></Drawer>
     </div>
   );
 }

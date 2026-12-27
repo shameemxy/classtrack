@@ -106,3 +106,51 @@ it('demo seed adds only what is missing and keeps existing records', async () =>
     await mongod.stop();
   }
 });
+
+it('showcase seed refuses other databases, repeats cleanly and keeps families apart', async () => {
+  const showcase = path.join(__dirname, '../src/seed/showcase.js');
+  const mongod = await MongoMemoryServer.create();
+  try {
+    const refused = await runSeed([], { MONGO_URI: mongod.getUri('school'), NODE_ENV: 'test' }, showcase);
+    assert.equal(refused.code, 1);
+    assert.match(refused.output, /Refusing to seed "school"/);
+
+    const env = { MONGO_URI: mongod.getUri('school_showcase'), NODE_ENV: 'test' };
+    const first = await runSeed([], env, showcase);
+    assert.equal(first.code, 0, first.output);
+    const second = await runSeed([], env, showcase);
+    assert.match(second.output, /0 record\(s\) added/);
+
+    await mongoose.connect(env.MONGO_URI);
+    const Timetable = require('../src/models/Timetable');
+    const lessons = await Timetable.find({}).lean();
+    assert.equal(lessons.length, 100);
+    assert.equal(new Set(lessons.map((l) => `${l.teacherId} ${l.dayOfWeek} ${l.startTime}`)).size, 100, 'a teacher is in two rooms at once');
+
+    const app = require('../src/index');
+    const as = async (email, password) => {
+      const { token } = (await request(app).post('/api/auth/login').send({ email, password })).body;
+      return (url) => request(app).get(url).set('Authorization', `Bearer ${token}`);
+    };
+    const teacher = await as('maths.teacher@classtrack.dev', 'Teacher123!');
+    const everyone = (await teacher('/api/students')).body;
+    assert.equal(everyone.length, 28);
+    for (const [email, password, names] of [
+      ['student@classtrack.dev', 'Student123!', ['Aarav Shetty']],
+      ['student2@classtrack.dev', 'Student123!', ['Zara Rahman']],
+      ['parent@classtrack.dev', 'Parent123!', ['Aarav Shetty', 'Anvi Shetty']],
+      ['parent2@classtrack.dev', 'Parent123!', ['Zara Rahman']]
+    ]) {
+      const get = await as(email, password);
+      assert.equal((await get('/api/students')).status, 403);
+      for (const { _id, name } of everyone) {
+        const allowed = names.includes(name) ? 200 : 403;
+        assert.equal((await get(`/api/students/${_id}`)).status, allowed, `${email} ${name}`);
+        assert.equal((await get(`/api/grades?studentId=${_id}`)).status, allowed, `${email} ${name}`);
+      }
+    }
+  } finally {
+    await mongoose.disconnect();
+    await mongod.stop();
+  }
+});

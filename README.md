@@ -10,11 +10,11 @@ A school management system with separate access for admins, teachers, students a
 | Assignments | Manage | Create and edit | View (students can submit) |
 | Exams and grades | Manage | Create and edit | View |
 | Timetable | Manage | View | View |
-| Announcements | Manage | Post and edit | View |
+| Announcements | Manage | Post | View |
 | Student profiles | Manage | Create and edit | Own profile page |
 | Teacher profiles and user accounts | Manage | View teachers | No access |
 
-Grades are available through the API and don't have their own page yet.
+Each role has its own overview: the office sees the whole school, a teacher sees the week and their class register, a student sees their own day, and a parent switches between their children. The marks page is a gradebook with one column per subject.
 
 ## Stack
 
@@ -69,6 +69,18 @@ You need Node.js and a MongoDB database, either local or on Atlas.
    npm run dev --prefix client
    ```
 
+### Showcase school
+
+For a fuller demo, seed a separate database with four classes, 28 students, six teachers, full timetables, three weeks of registers, marks, homework and announcements:
+
+```bash
+MONGO_URI=mongodb://127.0.0.1:27017/classtrack_showcase npm run seed:showcase --prefix server
+```
+
+It only runs on a database whose name ends in `showcase`, never deletes anything, and can be run again to bring the dates up to today. Start the server on the same database, and build the client with `VITE_DEMO_LOGINS=true` to show one-click demo sign-in on the login page. Leave that setting off for a real school.
+
+### Basic sample data
+
 The seed script creates one admin, one teacher, one student and one parent for local testing, plus a sample exam and grade. Their logins are at the top of `server/src/seed/demo.js`. To add only what is missing, without deleting anything, run `npm run seed:demo --prefix server`. New accounts are created by an admin. Students see only their own profile, grades, submissions and attendance. A parent sees the same for students who list the parent's email under `guardians`.
 
 Run the server tests with `npm test --prefix server`. They use a temporary in-memory MongoDB, which is downloaded on the first run.
@@ -77,6 +89,9 @@ Run the server tests with `npm test --prefix server`. They use a temporary in-me
 
 ```
 client/src/pages        one file per screen
+client/src/components   layout, dashboards and shared views
+client/src/lib          data loading, dates, marks and attendance maths
+client/src/ui.jsx       buttons, fields, drawers, tables
 client/src/context      signed-in user state
 server/src/routes       API routes and role rules
 server/src/middleware   JWT and role checks, error handling

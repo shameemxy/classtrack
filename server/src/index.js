@@ -18,8 +18,6 @@ app.use(express.json({ limit: '2mb' }));
 app.use(express.urlencoded({ extended: true }));
 app.use(morgan('dev'));
 
-connectDB();
-
 // Routes
 app.get('/api/health', (req, res) => res.json({ ok: true, service: 'ClassTrack API' }));
 
@@ -38,8 +36,14 @@ app.use('/api/timetables', require('./routes/timetable.routes'));
 app.use(notFound);
 app.use(errorHandler);
 
-const PORT = process.env.PORT || 5000;
-app.listen(PORT, () => {
-  // eslint-disable-next-line no-console
-  console.log(`Server listening on http://localhost:${PORT}`);
-});
+// Connect and listen only when run directly, so tests can import the app.
+if (require.main === module) {
+  connectDB();
+  const PORT = process.env.PORT || 5000;
+  app.listen(PORT, () => {
+    // eslint-disable-next-line no-console
+    console.log(`Server listening on http://localhost:${PORT}`);
+  });
+}
+
+module.exports = app;
